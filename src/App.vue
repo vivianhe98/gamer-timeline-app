@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
-import { dbGet, dbSet, migrateLegacy } from './db';
+import { dbGet, dbSet } from './db';
 import { inspectLegacyData } from './legacy';
   
 const defaultGames = [
@@ -268,8 +268,8 @@ async function checkLegacyFile(event) {
 }
 onMounted(async () => {
   try {
-    const savedRoot = await migrateLegacy(defaultGames, defaultTags);
-    Object.assign(root, savedRoot);
+    const savedRoot = await dbGet('meta', 'root');
+    if (savedRoot) Object.assign(root, savedRoot);
 
     for (const game of root.games) {
       activities[game.id] =
