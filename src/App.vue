@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
 import { dbGet, dbSet, migrateLegacy } from './db';
-
+import { inspectLegacyData } from './legacy';
+  
 const defaultGames = [
   { id: 'inikki', name: '无限暖暖', type: 'suit', cover: '' },
   { id: 'snikki', name: '闪耀暖暖', type: 'suit', cover: '' },
@@ -31,6 +32,7 @@ const root = reactive({
 const activities = reactive({});
 const ready = ref(false);
 const error = ref('');
+const legacyCheck = ref('');
 const activeGameId = ref('');
 const layout = ref('vertical');
 const search = ref('');
@@ -243,6 +245,27 @@ function imageUrl(value) {
     : '';
 }
 
+async function checkLegacyFile(event) {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+
+  legacyCheck.value = '正在检查文件，请稍候…';
+
+  try {
+    const data = JSON.parse(await file.text());
+    const result = inspectLegacyData(data);
+
+    legacyCheck.value =
+      `检查完成：${result.gameCount} 个游戏、` +
+      `${result.activityCount} 个活动、` +
+      `${result.embeddedImages} 张内嵌图片、` +
+      `${result.externalImages} 张外链图片。` +
+      '尚未导入或修改任何数据。';
+  } catch (e) {
+    legacyCheck.value = `检查失败：${e.message}`;
+  }
+}
 onMounted(async () => {
   try {
     const savedRoot = await migrateLegacy(defaultGames, defaultTags);
@@ -286,6 +309,15 @@ onMounted(async () => {
         <section class="panel hero">
           <h2>选择游戏</h2>
           <p>这里是新版页面的基础结构；旧版数据尚未迁移。</p>
+          <label>
+  选择旧版 JSON，检查迁移规模：
+  <input
+    type="file"
+    accept=".json,application/json"
+    @change="checkLegacyFile"
+  />
+</label>
+<p role="status">{{ legacyCheck }}</p>
         </section>
 
         <div class="game-grid">
