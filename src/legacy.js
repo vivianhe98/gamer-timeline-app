@@ -88,3 +88,63 @@ export async function prepareLegacyData(input) {
     }
   };
 }
+/**
+ * 只检查旧版数据结构和数量，不转换图片、不写入 IndexedDB。
+ */
+export function inspectLegacyData(input) {
+  if (
+    !input ||
+    !Array.isArray(input.games) ||
+    !input.activities ||
+    typeof input.activities !== 'object' ||
+    Array.isArray(input.activities)
+  ) {
+    throw new Error('文件缺少旧版 games 或 activities 数据');
+  }
+
+  let activityCount = 0;
+  let embeddedImages = 0;
+  let externalImages = 0;
+
+  function countImage(value) {
+    if (typeof value !== 'string') return;
+    if (value.startsWith('data:image/')) embeddedImages++;
+    else if (/^https?:\/\//.test(value)) externalImages++;
+  }
+
+  for (const game of input.games) countImage(game.cover);
+
+  for (const list of Object.values(input.activities)) {
+    if (!Array.isArray(list)) {
+      throw new Error('某个游戏的活动列表格式不正确');
+    }
+
+    activityCount += list.length;
+
+    for (const activity of list) {
+      countImage(activity.bannerUrl);
+
+      for (const module of activity.modules || []) {
+        countImage(module.bgImage);
+
+        for (const item of module.items || []) {
+          countImage(item.imgUrl);
+        }
+
+        for (const image of [
+          ...(module.charImages || []),
+          ...(module.sceneImages || [])
+        ]) {
+          countImage(image.url);
+        }
+      }
+    }
+  }
+
+  return {
+    gameCount: input.games.length,
+    activityCount,
+    embeddedImages,
+    externalImages
+  };
+}
