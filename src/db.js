@@ -1,4 +1,6 @@
-const DB_NAME = 'GamerTimelineDB_v3';
+import { cloneData } from './data-clone.js';
+
+const DB_NAME = 'GamerTimelineDB_v4';
 let dbPromise;
 
 export function openDB() {
@@ -44,6 +46,21 @@ export async function dbSet(store, key, value) {
   });
 }
 
+export async function dbBatch(entries) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const stores = [...new Set(entries.map(([store]) => store))];
+    const tx = db.transaction(stores, 'readwrite');
+    for (const [store, key, value, operation] of entries) {
+      if (operation === 'delete') tx.objectStore(store).delete(key);
+      else tx.objectStore(store).put(value, key);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('本机数据写入已中止'));
+  });
+}
+
 export async function dbKeys(store) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -59,7 +76,7 @@ export async function saveSnapshot(data, reason) {
   await dbSet('snapshots', id, {
     reason,
     createdAt: new Date().toISOString(),
-    data: structuredClone(data)
+    data: cloneData(data)
   });
   return id;
 }
@@ -93,7 +110,9 @@ export async function imageToBlob(file, maxSide = 1400) {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    canvas.getContext('2d').drawImage(bitmap, 0, 0, width, height);
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('浏览器无法处理这张图片');
+    context.drawImage(bitmap, 0, 0, width, height);
 
     return await new Promise((resolve, reject) => {
       canvas.toBlob(
@@ -165,13 +184,13 @@ export async function migrateLegacy(defaultGames, defaultTags) {
   const oldActivities = await readOldIDB('app_activities');
   const oldTags = await readOldIDB('app_tags');
 
-  const games = structuredClone(
+  const games = cloneData(
     oldGames || safeJSON(localStorage.getItem('gh_games'), defaultGames)
   );
-  const activities = structuredClone(
+  const activities = cloneData(
     oldActivities || safeJSON(localStorage.getItem('gh_activities'), {})
   );
-  const tags = structuredClone(
+  const tags = cloneData(
     oldTags || safeJSON(localStorage.getItem('gh_game_tags'), defaultTags)
   );
 
