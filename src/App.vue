@@ -285,6 +285,15 @@ onMounted(async () => {
 
 <template>
   <div class="app">
+      <div
+      v-if="activeGame && imageUrl(currentActivities[0]?.bannerUrl || activeGame.cover)"
+      class="activity-wallpaper"
+      :style="{
+        backgroundImage:
+          `url('${imageUrl(currentActivities[0]?.bannerUrl || activeGame.cover)}')`
+      }"
+      aria-hidden="true"
+    ></div>
     <header class="topbar">
       <div class="topbar-actions">
         <button

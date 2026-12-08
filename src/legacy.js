@@ -1,11 +1,10 @@
-import { storeImage } from './db';
+import { dbSet, imageToBlob } from './db';
 
 /**
- * 把旧版导出的 JSON 转成新版数据结构。
- * 仅转换内嵌的 Base64 图片；旧仓库图片 URL 暂时保留，
- * 后续迁移时须逐一核对，不能直接认为图片已搬入私有仓库。
+ * 将旧版 JSON 的内嵌图片和外链图片暂存到本机。
+ * 任一图片处理失败时停止，不应用活动数据，也不上传 GitHub。
  */
-export async function prepareLegacyData(input) {
+export async function prepareLegacyData(input, onProgress = () => {}) {
   if (
     !input ||
     !Array.isArray(input.games) ||
@@ -17,74 +16,130 @@ export async function prepareLegacyData(input) {
   }
 
   const data = structuredClone(input);
-  const oldImageUrls = new Set();
-  let convertedImages = 0;
+  const imageValues = new Set();
 
-  async function convertImage(value) {
-    if (typeof value !== 'string' || !value) return value || '';
-
-    if (value.startsWith('data:image/')) {
-      const response = await fetch(value);
-      const blob = await response.blob();
-      const id = await storeImage(blob);
-      convertedImages++;
-      return id;
+  function collect(value) {
+    if (
+      typeof value === 'string' &&
+      (value.startsWith('data:image/') || /^https?:\/\//.test(value))
+    ) {
+      imageValues.add(value);
     }
-
-    if (value.startsWith('http://') || value.startsWith('https://')) {
-      oldImageUrls.add(value);
-    }
-
-    return value;
   }
 
-  for (const game of data.games) {
-    game.cover = await convertImage(game.cover);
-  }
+  for (const game of data.games) collect(game.cover);
 
   for (const list of Object.values(data.activities)) {
     if (!Array.isArray(list)) {
-      throw new Error('旧版活动列表格式不正确，已停止转换');
+      throw new Error('旧版活动列表格式不正确，已停止迁移');
     }
 
     for (const activity of list) {
-      activity.bannerUrl = await convertImage(activity.bannerUrl);
-      delete activity.isExpanded;
+      collect(activity.bannerUrl);
 
       for (const module of activity.modules || []) {
-        module.bgImage = await convertImage(module.bgImage);
-        delete module.cachedImg;
+        collect(module.bgImage);
 
         for (const item of module.items || []) {
-          item.imgUrl = await convertImage(item.imgUrl);
+          collect(item.imgUrl);
         }
 
         for (const image of [
           ...(module.charImages || []),
           ...(module.sceneImages || [])
         ]) {
-          image.url = await convertImage(image.url);
+          collect(image.url);
         }
       }
     }
   }
 
-  const converted = {
-    schemaVersion: 2,
-    updatedAt: new Date().toISOString(),
-    games: data.games,
-    activities: data.activities,
-    tags: data.gameTags || data.tags || {},
-    assetPaths: {}
-  };
+  const converted = new Map();
+  const values = [...imageValues];
+
+  for (let index = 0; index < values.length; index++) {
+    const value = values[index];
+    onProgress(index + 1, values.length);
+
+    let response;
+    try {
+      response = await fetch(value, { cache: 'no-store' });
+    } catch (error) {
+      throw new Error(
+        `第 ${index + 1}/${values.length} 张图片无法下载；` +
+        `已停止迁移。图片地址：${value.slice(0, 180)}；` +
+        `原因：${error.message}`
+      );
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        `第 ${index + 1}/${values.length} 张图片返回 HTTP ` +
+        `${response.status}；已停止迁移。地址：${value.slice(0, 180)}`
+      );
+    }
+
+    const original = await response.blob();
+
+    if (!original.type.startsWith('image/')) {
+      throw new Error(
+        `第 ${index + 1}/${values.length} 个资源不是图片；已停止迁移`
+      );
+    }
+
+    // 统一转为 JPEG Blob，与新版 assets/<图片ID>.jpg 保持一致。
+    const blob = await imageToBlob(original);
+    const id = `img_${crypto.randomUUID()}`;
+    await dbSet('assets', id, blob);
+    converted.set(value, id);
+  }
+
+  function replace(value) {
+    return converted.get(value) || value || '';
+  }
+
+  for (const game of data.games) {
+    game.cover = replace(game.cover);
+  }
+
+  for (const list of Object.values(data.activities)) {
+    for (const activity of list) {
+      activity.bannerUrl = replace(activity.bannerUrl);
+      delete activity.isExpanded;
+
+      for (const module of activity.modules || []) {
+        module.bgImage = replace(module.bgImage);
+        delete module.cachedImg;
+
+        for (const item of module.items || []) {
+          item.imgUrl = replace(item.imgUrl);
+        }
+
+        for (const image of [
+          ...(module.charImages || []),
+          ...(module.sceneImages || [])
+        ]) {
+          image.url = replace(image.url);
+        }
+      }
+    }
+  }
 
   return {
-    data: converted,
+    data: {
+      schemaVersion: 2,
+      updatedAt: new Date().toISOString(),
+      games: data.games,
+      activities: data.activities,
+      tags: data.gameTags || data.tags || {},
+      assetPaths: {}
+    },
     report: {
-      convertedImages,
-      oldImageUrls: [...oldImageUrls],
-      activityCount: Object.values(converted.activities)
-        .reduce((count, list) => count + list.length, 0)
+      gameCount: data.games.length,
+      activityCount: Object.values(data.activities)
+        .reduce((count, list) => count + list.length, 0),
+      imageReferences: values.length,
+      note: '图片已暂存到本机；活动数据尚未应用或上传。'
     }
   };
 }

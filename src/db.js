@@ -1,4 +1,4 @@
-const DB_NAME = 'GamerTimelineDB_v3';
+const DB_NAME = 'GamerTimelineDB_v4';
 let dbPromise;
 
 export function openDB() {
